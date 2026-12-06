@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Change only the arm64 iOS SDK field from 7.0 to 9.3 in Mach-O.
+"""Set the arm64 Mach-O iOS SDK field to 9.3 without raising its minimum iOS version.
 
 Supports thin arm64 and universal (fat) Mach-O containing an arm64 slice,
 while leaving other architectures, the deployment target, and all other
@@ -11,7 +11,9 @@ import sys
 
 CPU_TYPE_ARM64 = 0x0100000C
 LC_VERSION_MIN_IPHONEOS = 0x25
-OLD_SDK = 7 << 16
+IOS_5_1 = (5 << 16) | (1 << 8)
+IOS_7_0 = 7 << 16
+ALLOWED_MINIMA = (IOS_5_1, IOS_7_0)
 NEW_SDK = (9 << 16) | (3 << 8)
 FAT_MAGICS = {
     b'\xca\xfe\xba\xbe': ('>', False),
@@ -100,21 +102,26 @@ def main():
     except (ValueError, struct.error) as error:
         raise SystemExit(f'ERROR: {error}') from error
     print(f'Mach-O arm64: minimum iOS {version(minimum)}, SDK {version(sdk)}')
-    if minimum != OLD_SDK:
-        # v4 was tested with an arm64 deployment target of 7.0. Reject
-        # unexpected minima so a different build cannot be silently changed.
-        raise SystemExit('ERROR: expected minimum iOS 7.0 for arm64; refusing patch')
+    if minimum not in ALLOWED_MINIMA:
+        # The project's standard universal build targets iOS 5.1; the
+        # device-specific test build targets 7.0. Never change the minimum.
+        raise SystemExit(
+            f'ERROR: unexpected arm64 minimum iOS {version(minimum)}; refusing patch'
+        )
     if check:
         if sdk != NEW_SDK:
             raise SystemExit('ERROR: Mach-O SDK is not 9.3 after signing')
-        print('OK: arm64 SDK is 9.3; minimum iOS remains 7.0')
+        print(f'OK: arm64 SDK is 9.3; minimum iOS remains {version(minimum)}')
         return
-    if sdk not in (OLD_SDK, NEW_SDK):
-        raise SystemExit('ERROR: unexpected SDK version; expected 7.0 or 9.3')
-    if sdk == OLD_SDK:
+    if sdk not in (minimum, NEW_SDK):
+        raise SystemExit(
+            f'ERROR: unexpected SDK version {version(sdk)}; expected '
+            f'{version(minimum)} or 9.3.0'
+        )
+    if sdk == minimum:
         struct.pack_into('<I', data, field, NEW_SDK)
         path.write_bytes(data)
-        print('PATCHED: arm64 SDK 7.0 -> 9.3; deployment target unchanged')
+        print(f'PATCHED: arm64 SDK {version(sdk)} -> 9.3; deployment target unchanged')
     else:
         print('No patch needed (arm64 SDK already 9.3)')
 
