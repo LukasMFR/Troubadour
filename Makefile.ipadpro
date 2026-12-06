@@ -1,0 +1,24 @@
+# Dedicated iPad Pro 12.9-inch / iOS 9 edition.
+# The historical Makefile remains unchanged; do not build this edition with
+# plain "make". Use "make -f Makefile.ipadpro ..." instead.
+override TARGET := iphone:9.3:7.0
+override ARCHS := arm64
+include Makefile
+
+# Modern Apple vtool replaces our legacy linker's Mach-O SDK marker without
+# shipping a Python patcher. Use LC_VERSION_MIN_IPHONEOS for iOS 9 support.
+# Theos has already signed the binary: re-sign it after the vtool rewrite.
+before-package::
+	@set -eu; \
+	 bin="$(THEOS_STAGING_DIR)/Applications/Troubadour.app/Troubadour"; \
+	 tmp="$$bin.ipadpro-vtool"; \
+	 test -f "$$bin"; \
+	 test "$$(lipo -archs "$$bin")" = arm64 || { echo 'Expected a thin arm64 binary' >&2; exit 1; }; \
+	 rm -f "$$tmp"; \
+	 xcrun vtool -arch arm64 -set-version-min ios 7.0 9.3 -replace -output "$$tmp" "$$bin"; \
+	 chmod 755 "$$tmp"; \
+	 mv -f "$$tmp" "$$bin"; \
+	 $(TARGET_CODESIGN) $(Troubadour_CODESIGN_FLAGS) "$$bin"; \
+	 versions="$$(xcrun otool -arch arm64 -l "$$bin" | awk '/cmd LC_VERSION_MIN_IPHONEOS/ { getline; getline; min=$$2; getline; sdk=$$2; found++ } END { if (found == 1) print min, sdk; else print "INVALID" }')"; \
+	 echo "Verified arm64 Mach-O (minimum SDK): $$versions"; \
+	 test "$$versions" = '7.0 9.3' || { echo 'Incorrect Mach-O version metadata' >&2; exit 1; }
