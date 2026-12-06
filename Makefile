@@ -1,17 +1,10 @@
 export THEOS ?= $(HOME)/theos
 
-# 9.3 — последний SDK, где ещё живы заголовки эпохи iOS 5 (MPMoviePlayerController
-# и прочее), и в котором есть срез armv7. Нижняя граница 5.1: там уже есть
-# TLS 1.2 в Secure Transport, NSJSONSerialization и ARC.
-#
-# Почему не 4.х: YouTube и googlevideo отвечают только по TLS 1.2 — их фронт
-# давно не согласовывает ни SSLv3, ни TLS 1.0. В iOS Secure Transport умеет
-# 1.2 начиная с 5.0, в iOS 4 максимум 1.0. То есть на четвёрке приложение
-# не сделало бы ни одного запроса, не принеся с собой чужую реализацию TLS.
-TARGET := iphone:9.3:5.1
-
-# armv7 покрывает всё от iPhone 3GS до iPhone 5; arm64 — всё, что новее.
-ARCHS := armv7 arm64
+# SDK 9.3 сохраняет заголовки, нужные существующему коду.
+# Сборка 1.7 предназначена для 64-битных устройств с iOS 7.0 и новее.
+# Версия SDK в Mach-O исправляется после линковки (см. before-package).
+TARGET := iphone:9.3:7.0
+ARCHS := arm64
 
 # dpkg-deb отказывается паковать каталог с правами 777, а именно их выдаёт
 # диску Windows подсистема WSL — chmod там ничего не меняет. Поэтому дерево,
@@ -21,6 +14,10 @@ export THEOS_STAGING_DIR ?= /tmp/theos-troubadour/_
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = Troubadour
+
+# Параметры для сборки со старым SDK под современным clang.
+Troubadour_USE_MODULES = 0
+ADDITIONAL_OBJCFLAGS += -DOS_OBJECT_USE_OBJC=0
 
 Troubadour_FILES = $(shell find src -name '*.m')
 
@@ -95,7 +92,7 @@ Troubadour_FRAMEWORKS = UIKit CoreGraphics QuartzCore ImageIO AVFoundation \
 # AVKit — слабо, и только слабо.
 #
 # Оттуда нужен один класс, AVPictureInPictureController. Сам AVKit появился
-# в iOS 8, класс — в iOS 9, а нижняя граница у нас 5.1: на iPhone 4 с iOS 7
+# в iOS 8, класс — в iOS 9, а нижняя граница у нас 7.0: на устройствах с iOS 7
 # такой библиотеки в системе нет вовсе, и обычная линковка означала бы отказ
 # dyld ещё до main. Со слабой отсутствующая библиотека не беда — класс просто
 # не находится по имени, и плеер обходится без окна.
@@ -220,7 +217,7 @@ before-package::
 
 # Настоящая версия сборки — в связку.
 #
-# В `Resources/Info.plist` лежит короткая «1.4»: номер сборки theos
+# В `Resources/Info.plist` лежит короткая версия: номер сборки theos
 # дописывает сам, и до связки он не доходил. А приложению он нужен —
 # по нему оно решает, есть ли в источнике что-то свежее. Спрашивать
 # у `dpkg` оказалось нельзя: он помнит последний поставленный **пакет**,
@@ -258,3 +255,21 @@ ipa:: package
 	@stem=`ls -t packages/*.deb | head -1 | xargs -n1 basename | sed 's/_iphoneos-arm.deb$$//'`; \
 	 cd $(THEOS_STAGING_DIR)-ipa && zip -qry $(CURDIR)/packages/$$stem.ipa Payload; \
 	 echo "packages/$$stem.ipa"
+
+# У старого линкера поле SDK в LC_VERSION_MIN_IPHONEOS равно 7.0.
+# Для корректного размера экрана на новых устройствах указываем SDK 9.3.
+# Изменение Mach-O аннулирует подпись, поэтому подписываем файл повторно.
+before-package::
+	@set -eu; \
+	 bin="$(THEOS_STAGING_DIR)/Applications/Troubadour.app/Troubadour"; \
+	 tmp="$$bin.sdk-vtool"; \
+	 test -f "$$bin"; \
+	 test "$$(lipo -archs "$$bin")" = arm64 || { echo 'Ожидался исполняемый файл только для arm64' >&2; exit 1; }; \
+	 rm -f "$$tmp"; \
+	 xcrun vtool -arch arm64 -set-version-min ios 7.0 9.3 -replace -output "$$tmp" "$$bin"; \
+	 chmod 755 "$$tmp"; \
+	 mv -f "$$tmp" "$$bin"; \
+	 $(TARGET_CODESIGN) $(Troubadour_CODESIGN_FLAGS) "$$bin"; \
+	 versions="$$(xcrun otool -arch arm64 -l "$$bin" | awk '/cmd LC_VERSION_MIN_IPHONEOS/ { getline; getline; min=$$2; getline; sdk=$$2; found++ } END { if (found == 1) print min, sdk; else print "INVALID" }')"; \
+	 echo "Mach-O arm64 (minimum SDK): $$versions"; \
+	 test "$$versions" = '7.0 9.3' || { echo 'Неверные версии iOS в Mach-O' >&2; exit 1; }
