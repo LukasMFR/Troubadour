@@ -258,3 +258,12 @@ ipa:: package
 	@stem=`ls -t packages/*.deb | head -1 | xargs -n1 basename | sed 's/_iphoneos-arm.deb$$//'`; \
 	 cd $(THEOS_STAGING_DIR)-ipa && zip -qry $(CURDIR)/packages/$$stem.ipa Payload; \
 	 echo "packages/$$stem.ipa"
+
+# Ensure the linked arm64 Mach-O advertises the iOS 9.3 SDK. Our legacy
+# Theos linker emits sdk=7.0, triggering scaled compatibility mode on the
+# 12.9-inch iPad Pro even with a launch storyboard. Keep the deployment
+# target and any armv7 slice unchanged. Re-sign after changing Mach-O bytes.
+before-package::
+	@python3 tools/launch/patch_macho_sdk.py "$(THEOS_STAGING_DIR)/Applications/Troubadour.app/Troubadour"
+	@$(TARGET_CODESIGN) $(Troubadour_CODESIGN_FLAGS) "$(THEOS_STAGING_DIR)/Applications/Troubadour.app/Troubadour"
+	@python3 tools/launch/patch_macho_sdk.py "$(THEOS_STAGING_DIR)/Applications/Troubadour.app/Troubadour" --check
